@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Activity, ArrowDownUp, Bolt, Calculator, Check, ChevronDown, RotateCcw, Zap } from 'lucide-react'
 
 const API = 'http://localhost:8080/api'
 const SAMPLE = [10, 20, 15, 30, 25, 10, 40]
+let initialLoad = null
 
 function Panel({ children, className = '' }) { return <section className={`panel ${className}`}>{children}</section> }
 function Field({ label, value, onChange, type = 'number', min, placeholder }) {
@@ -13,18 +14,18 @@ function Button({ children, onClick, secondary = false, icon: Icon, disabled = f
 }
 function App() {
   const [input, setInput] = useState(SAMPLE.join(', '))
-  const [values, setValues] = useState([10, 25, 20, 35, 30, 10, 40])
-  const [ready, setReady] = useState(true)
+  const [values, setValues] = useState([])
+  const [ready, setReady] = useState(false)
   const [start, setStart] = useState('2')
   const [end, setEnd] = useState('5')
   const [queryStart, setQueryStart] = useState('2')
   const [queryEnd, setQueryEnd] = useState('5')
   const [operation, setOperation] = useState('increment')
   const [amount, setAmount] = useState('5')
-  const [queriedRange, setQueriedRange] = useState([2, 5])
-  const [queryTotal, setQueryTotal] = useState(110)
-  const [queryLabel, setQueryLabel] = useState('Days 2–5')
-  const [lastUpdate, setLastUpdate] = useState('Increment days 2–5 by 5')
+  const [queriedRange, setQueriedRange] = useState(null)
+  const [queryTotal, setQueryTotal] = useState(0)
+  const [queryLabel, setQueryLabel] = useState('No query yet')
+  const [lastUpdate, setLastUpdate] = useState('No updates yet')
   const [toast, setToast] = useState('')
   const [busy, setBusy] = useState(false)
   const total = useMemo(() => values.reduce((a, b) => a + b, 0), [values])
@@ -69,15 +70,47 @@ function App() {
     if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first || last > values.length) throw new Error(`Choose a valid day range from 1 to ${values.length}.`)
     if (!Number.isSafeInteger(value)) throw new Error('Enter a whole number for the update value.')
     const result = await request('/update', { start: first, end: last, value, operation })
-    setValues(result.values); setLastUpdate(`${operation === 'increment' ? 'Increment' : 'Assign'} days ${first}–${last} ${operation === 'increment' ? 'by' : 'to'} ${value}`)
+    setValues(current => current.map((dayValue, index) => index >= first - 1 && index < last ? operation === 'increment' ? dayValue + value : value : dayValue))
+    setLastUpdate(`${operation === 'increment' ? 'Increment' : 'Assign'} days ${first}–${last} ${operation === 'increment' ? 'by' : 'to'} ${value}`)
     notify('Range update applied.')
   })
   const query = () => run(async () => {
     const first = Number(queryStart), last = Number(queryEnd)
     if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first || last > values.length) throw new Error(`Choose a valid day range from 1 to ${values.length}.`)
     const result = await request('/query', { start: first, end: last })
-    setValues(result.values); setQueriedRange([first, last]); setQueryTotal(result.total); setQueryLabel(`Days ${first}–${last}`)
+    setQueriedRange([first, last]); setQueryTotal(result.total); setQueryLabel(`Days ${first}–${last}`)
   })
+
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      setBusy(true)
+      try {
+        if (!initialLoad) initialLoad = (async () => {
+          const state = await request('/state')
+          if (state.size > 0) return { values: state.values, seeded: false }
+          await request('/initialize', { values: SAMPLE })
+          await request('/update', { start: 2, end: 5, value: 5, operation: 'increment' })
+          const result = await request('/query', { start: 2, end: 5 })
+          return { values: SAMPLE.map((value, index) => index >= 1 && index <= 4 ? value + 5 : value), seeded: true, total: result.total }
+        })()
+        const state = await initialLoad
+        if (!active) return
+        setValues(state.values)
+        if (state.seeded) {
+          setQueriedRange([2, 5]); setQueryTotal(state.total); setQueryLabel('Days 2–5')
+          setLastUpdate('Increment days 2–5 by 5')
+        }
+      } catch (error) {
+        initialLoad = null
+        if (active) notify(`Could not connect to the C++ API: ${error.message}`)
+      } finally {
+        if (active) { setReady(true); setBusy(false) }
+      }
+    }
+    load()
+    return () => { active = false }
+  }, [])
 
   return <div className="app-shell">
     <header className="topbar"><div className="header-inner"><div className="brand-mark"><Zap size={22} fill="currentColor" /></div><div className="brand-copy"><h1>Electricity Usage Billing Engine</h1><p>Manage daily electricity consumption efficiently.</p></div><div className="algorithm-pill"><Activity size={15} /><span>Lazy Segment Tree</span></div></div></header>

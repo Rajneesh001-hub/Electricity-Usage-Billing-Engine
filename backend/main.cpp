@@ -148,12 +148,13 @@ static std::string handle(const std::string& method, const std::string& path, co
             int right = std::stoi(field(body, "end")) - 1;
             if (path == "/api/query") {
                 long long total = tree.query(left, right);
-                return response(200, "{\"values\":" + jsonArray(tree.values()) + ",\"total\":" + std::to_string(total) + ",\"size\":" + std::to_string(tree.size()) + "}");
+                return response(200, "{\"total\":" + std::to_string(total) + ",\"size\":" + std::to_string(tree.size()) + "}");
             }
             std::string operation = stringField(body, "operation");
             long long value = std::stoll(field(body, "value"));
             if (operation != "increment" && operation != "assign") throw std::runtime_error("Operation must be increment or assign.");
             tree.update(left, right, value, operation == "assign");
+            return response(200, "{\"total\":" + std::to_string(tree.query(0, tree.size() - 1)) + ",\"size\":" + std::to_string(tree.size()) + "}");
         } else if (path != "/api/state" || method != "GET") {
             return response(404, "{\"error\":\"Route not found.\"}");
         }
